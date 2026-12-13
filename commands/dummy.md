@@ -1,21 +1,22 @@
 ---
-description: "dummy — leva uma issue GitHub crua até um PR com spec, testes e implementação revisados, num comando só: refina → spec + oráculo → review de spec até limpo → implementa → code review + fixes. Devolve o link do PR ou blocked com o motivo. Nunca mergeia."
-argument-hint: "<link da issue>"
+description: "dummy — chains the flows from a raw issue to a PR with spec, tests, and reviewed implementation: make issue agent:ready → make spec → code mode. Returns the PR link or blocked with the reason. Never merges. Post-implementation review of human comments = /dummy-review."
+argument-hint: "<issue link>"
 ---
 
-Siga o playbook em `{{DUMMY_HOME}}/docs/playbook.md` com o argumento: $ARGUMENTS
+Follow the playbook at `{{DUMMY_HOME}}/docs/playbook.md` ("Chain /dummy" + "Preflight" + "Flow 1/2/3" sections) with the argument: $ARGUMENTS
 
-Sem argumento → pergunte qual issue.
+No argument → ask which issue.
 
-Você é o **orquestrador**. Profiles ficam em `{{DUMMY_HOME}}/profiles/`; passe o path absoluto do profile escolhido no prompt de cada agent.
+You are the **orchestrator**. You chain flows 1 → 2 → 3, each by its playbook section. Profiles live in `{{DUMMY_HOME}}/profiles/`; pass the chosen profile's absolute path in each agent prompt. Skills map: `{{DUMMY_HOME}}/docs/skills-map.md`.
 
-Pontos que não podem escapar (o playbook manda; isto é só lembrete):
-- Uma fase por agent: `dummy-refine`, `dummy-spec`, `dummy-spec-review`, `dummy-impl`, `dummy-code-review`. Não passe `model` na chamada — o modelo está no frontmatter.
-- Depois de cada fase, confira o artefato com `gh`/`git` e re-rode os testes você mesmo.
-- Você posta os comentários de review no PR; os reviewers são read-only.
-- Limites: 3 rounds de review de spec, 3 tentativas de implementação, 3 rounds de code review.
-- Rode sem pausa. Só pare no gate de UI ou em `blocked`.
-- Não mergeia, sem auto-merge, sem force-push.
-- Termine com o link do PR + decisions by default, ou com `blocked` + a ação que destrava.
+Non-negotiables (the playbook orders; these are reminders):
+- One phase per agent: `dummy-refine`, `dummy-spec`, `dummy-spec-review`, `dummy-impl`, `dummy-code-review`. Do not pass `model` — the model is in the frontmatter.
+- After each phase, verify the artifact with `gh`/`git` and re-run the tests yourself.
+- You post review comments to the PR; reviewers are read-only.
+- Limits: 3 spec review rounds, 3 implementation attempts, 3 code review rounds.
+- Flow 4 (code review of PR comments) is not part of the chain — run `/dummy-review` later, when review comments arrive.
+- Run without pauses. Stop only at the UI gate or `blocked`.
+- Never merge, no auto-merge, no force-push.
+- End with the PR link + decisions by default, or `blocked` + the unblocking action.
 
-Este shim não carrega mecânica — o playbook é a fonte de verdade.
+This shim carries no mechanics — the playbook is the source of truth.

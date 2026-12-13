@@ -1,34 +1,34 @@
 # Profile: example
 
-Modelo de profile. Copie para `profiles/<seu-projeto>.md` e ajuste. Tudo que é específico do projeto alvo fica aqui; o playbook e os agents do dummy não citam projeto nenhum.
+Profile template. Copy to `profiles/<your-project>.md` and adjust. Everything specific to the target project lives here; the dummy's playbook and agents name no project.
 
-Profiles reais ficam fora do git por padrão (veja `.gitignore`): costumam carregar nomes de repos privados e convenções internas.
+Real profiles stay out of git by default (see `.gitignore`): they usually carry private repo names and internal conventions.
 
 ```yaml
 match:
-  # issues destes repos usam este profile
+  # issues from these repos use this profile
   - owner/repo
 workspace: ~/code
-root: ~/code/repo          # repo que guarda playbooks e docs do projeto
+root: ~/code/repo          # repo holding the project's playbooks and docs
 ```
 
-## Onde o código vive
+## Where the code lives
 
-Se a issue fica num repo e o código em outro, diga aqui como resolver o repo do código (linha no corpo da issue, issue pai, label). Se é o mesmo repo, diga isso.
+If the issue lands in one repo and the code lives in another, say here how to resolve the code repo (a line in the issue body, parent issue, label). If it's the same repo, say that.
 
 ## Branches
 
-- **Base**: de onde cortar e para onde o PR aponta (ex.: `develop`; ou a branch da feature pai, se a issue declarar). Nunca a branch de produção.
-- **Feature**: padrão de nome, ex. `feat/<NN>-<desc>`.
-- Diga se o CI roda em PRs com essa base. Se não roda, lint, typecheck, testes e oráculo rodam localmente.
+- **Base**: where to cut from and where the PR points (e.g., `develop`; or the parent feature's branch, if the issue declares one). Never the production branch.
+- **Feature**: naming pattern, e.g. `feat/<NN>-<desc>`.
+- Say whether CI runs on PRs with that base. If not, lint, typecheck, tests, and the oracle run locally.
 
 ## Worktree
 
-Onde criar o worktree de cada issue, ex. `~/code/<repo>-wt-<NN>`. Diga se o checkout principal é compartilhado entre sessões.
+Where to create each issue's worktree, e.g. `~/code/<repo>-wt-<NN>`. Say whether the main checkout is shared across sessions.
 
-## Playbooks e artefatos (relativos a `root`)
+## Playbooks and artifacts (relative to `root`)
 
-Opcionais. Se o projeto tem documentos que definem como refinar issue, o formato da spec ou a mecânica de implementação, liste-os; os agents os seguem. Sem eles, os agents seguem só as próprias instruções.
+Optional. If the project has documents defining how to refine issues, the spec format, or the implementation mechanics, list them; the agents follow them. Without them, agents follow only their own instructions.
 
 ```yaml
 playbooks:
@@ -44,16 +44,28 @@ features_dir: docs/features
 
 ## Issue
 
-- Label de pronto: ex. `agent:ready`.
-- Roteamento por tipo: o que fazer com bug e task (o dummy só segue com enhancement/feature).
-- Onde as specs ficam, ex. `docs/specs/<YYYYMMDD>-<slug>.md`.
+- Ready label: e.g. `agent:ready`.
+- Type routing: what to do with bug and task (the dummy only proceeds with enhancement/feature).
+- Where specs live, e.g. `docs/specs/<YYYYMMDD>-<slug>.md`.
 
-## Link e board
+## Link and board
 
-- Como o PR referencia a issue (`Closes #NN`, `Part of owner/repo#NN`).
-- Keyword de fechamento só linka quando a base é a branch default; diga o que fazer nos outros casos.
-- Board: qual projeto e para qual coluna mover o card ao finalizar.
+- How the PR references the issue (`Closes #NN`, `Part of owner/repo#NN`).
+- Closing keywords only link when the base is the default branch; say what to do otherwise.
+- Board: which project, and which column to move the card to when finalizing.
 
-## Decisões de produto
+## Product decisions
 
-Ordem de consulta para decisão em aberto: código e docs do repo → diretório de features → opção recomendada registrada como Decision by default.
+Lookup order for an open decision: repo code and docs → features directory → recommended option recorded as a Decision by default.
+
+## Skills (optional)
+
+Empty or absent → agents use the flow's column in `docs/skills-map.md` (dummy repo) by condition. If listed, that list wins for that phase (no need to repeat everything: list only what applies).
+
+```yaml
+skills:
+  refine: []     # defaults: spec-driven-development, writing-for-agents
+  spec:   []     # stack/UI/API skills that apply to the spec in this repo
+  impl:   []     # repo stacks; UI/verification when applicable
+  review: []     # defaults: code-review (+ web-design-guidelines if the diff touches UI)
+```

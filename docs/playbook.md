@@ -1,138 +1,223 @@
-# Playbook do /dummy
+# dummy playbook
 
-Fonte de verdade do loop. O comando `/dummy` é só um shim que manda seguir este arquivo.
+Source of truth for the 4 flows. Commands (`/dummy-*`) are shims that point here.
 
-**Entrada**: um link de issue do GitHub.
-**Saída**: o link de um PR com spec, testes e implementação revisados, linkado à issue e pronto para review humano — ou `blocked` com o motivo e o que falta do humano. Nunca mergeia.
+**Input**: a GitHub issue or PR link.
+**Output**: the link to a PR with spec, tests, and reviewed implementation, linked to the issue and ready for human review — or `blocked`, with the reason and what unblocks it. Never merges.
 
-## Papéis
+## Flows
 
-- **Orquestrador**: a sessão principal que recebeu `/dummy`. Faz preflight, spawna um agent por fase, confere o resultado de cada fase, posta comentários no GitHub, congela a spec e finaliza o PR.
-- **Agents de fase** (`agents/`): cada um executa uma fase e devolve um bloco de saída estruturado. Não spawnam outros agents e não falam com o humano.
+Each flow runs standalone, resumes from its marker, and ends with a verifiable artifact (`gh`/`git`). `/dummy` with no flow suffix chains 1 → 3.
 
-| Fase | Agent | Modelo |
+| Flow | Command | Enters with | Exits with | Marker |
+|---|---|---|---|---|
+| 1. make issue agent:ready | `/dummy-ready <issue>` | raw issue | DoR-complete issue, `agent:ready` label (or the profile's ready label) | `phase=make-agent-ready` |
+| 2. make spec | `/dummy-spec <issue>` | agent:ready issue | branch, reviewed and frozen spec pack, xfail oracle, non-draft PR | `phase=review-spec` + frozen SHA |
+| 3. code mode | `/dummy-code <issue>` | frozen spec, open PR | implementation + clean code review on the PR, finalize | `phase=code-review` |
+| 4. code review | `/dummy-review <PR>` | open PR with implementation + frozen spec | human/agent findings applied, re-review clean, PR updated | `phase=review-flow` |
+| chain | `/dummy <issue>` | raw issue | complete PR (flows 1→3) | the phase where it stopped |
+
+Flow 4 is post: re-runnable whenever new review comments land on the PR. Flow 3's internal code review still exists; flow 4 covers a PR already implemented by any path (dummy or not), as long as it has a frozen spec.
+
+## Roles
+
+- **Orchestrator**: the main session that received the command. Runs preflight, spawns one agent per phase, verifies each phase's result, posts GitHub comments, freezes the spec, finalizes the PR.
+- **Phase agents** (`agents/`): each executes one phase and returns a structured output block. They never spawn other agents and never talk to the human.
+
+| Phase | Agent | Model |
 |---|---|---|
-| 1 make-agent-ready | `dummy-refine` | secundário |
-| 2 make-spec / 3c revise-spec | `dummy-spec` | secundário |
-| 3a review-spec | `dummy-spec-review` | primário |
-| 4 implement-issue / 5b apply-fixes | `dummy-impl` | secundário |
-| 5a code-review | `dummy-code-review` | primário |
+| 1 make-agent-ready | `dummy-refine` | secondary |
+| 2 make-spec / 3c revise-spec | `dummy-spec` | secondary |
+| 3a review-spec | `dummy-spec-review` | primary |
+| 4 implement-issue / 5b apply-fixes | `dummy-impl` | secondary |
+| 5a code-review | `dummy-code-review` | primary |
 
-**Primário** é o modelo mais poderoso disponível e faz os reviews; **secundário** faz a autoria. Quais modelos são, por CLI, o usuário define com `scripts/dummy-models`; o instalador grava a escolha na definição de cada agent.
+**Primary** is the strongest available model and does the reviews; **secondary** authors. Which models those are, per CLI, the user sets with `scripts/dummy-models`; the installer writes the choice into each agent's definition.
 
-## Modo de execução
+## Execution mode
 
-O loop roda em dois modos, conforme o harness:
+Two modes, depending on the harness:
 
-- **Subagents** (Claude Code, e qualquer harness com agents nomeados): cada fase é um agent separado, com o modelo do seu tier gravado na definição do agent. No Claude Code, **não passe `model` na chamada da tool Agent**: o parâmetro sobrepõe o frontmatter e só aceita alias.
-- **Inline** (harness sem subagents nomeados): o orquestrador executa cada fase ele mesmo, em sequência. Antes de cada fase, leia `agents/<agent>.md` e siga-o como instrução de papel, ignorando o frontmatter; ao terminar, produza o bloco de saída da fase e aplique sobre ele as mesmas conferências. Onde o playbook diz "spawne X", leia "execute a fase X".
+- **Subagents** (Claude Code and any harness with named agents): each phase is a separate agent carrying its tier's model in its definition. In Claude Code, **do not pass `model` in the Agent tool call**: the parameter overrides the frontmatter and only accepts aliases.
+- **Inline** (harness without named subagents): the orchestrator executes each phase itself, in sequence. Before each phase, read `agents/<agent>.md` and follow it as a role instruction, ignoring the frontmatter; on completion, produce the phase's output block and apply the same verifies. Where the playbook says "spawn X", read "execute phase X".
 
-No modo inline, o review perde independência: quem revisa é o mesmo modelo e contexto que escreveu. Compense assim:
+Inline mode loses review independence: the reviewer is the same model and context that wrote. Compensate:
 
-1. Se o harness permite trocar de modelo ou abrir sessão limpa por comando, faça as fases 3a e 5a num modelo/sessão diferente do autor.
-2. Senão, antes de cada review releia do disco a issue, a spec e o diff (`git diff <base>...HEAD`) e revise só a partir deles, sem se apoiar no raciocínio da fase de autoria.
-3. Registre no body do PR em qual modo o loop rodou e qual modelo fez cada fase.
+1. If the harness can switch models or open a clean session per command, run phases 3a and 5a on a different model/session than the author.
+2. Otherwise, before each review re-read from disk the issue, the spec, and the diff (`git diff <base>...HEAD`), and review only from those — do not rely on the authoring phase's reasoning.
+3. Record in the PR body which mode ran and which model did each phase.
 
-Em modo inline, o prompt de entrada informa os modelos primário e secundário configurados. Sem configuração, use o modelo da sessão para tudo.
+Inline mode's prompt states the configured primary and secondary models. With no configuration, use the session model for everything.
 
-## Regras do orquestrador
+## Orchestrator rules
 
-1. **Confira o artefato, não o relatório.** Depois de cada fase, verifique com `gh`/`git` o que o agent diz ter feito (label, PR, SHA, arquivos) e re-rode você mesmo os comandos de teste. Relatório que não bate com o artefato = fase falhou.
-2. **Um retry por fase.** Agent que volta sem ter usado tools, com saída fora do formato ou com artefato ausente: re-spawne uma vez com o erro apontado. Segunda falha → `blocked reason=phase-failed`.
-3. **Nada de decisão inventada.** Só é decisão do usuário o que ele escreveu na conversa ou na issue. Agent que afirma aprovação do usuário sem fonte é ignorado nesse ponto.
-4. **Estado no GitHub.** Ao concluir cada fase, grave um marker em comentário na issue (antes do PR existir) ou no PR:
-   `<!-- dummy:phase=<nome> status=<done|blocked> round=<n> sha=<sha> reason=<...> -->`
-5. **Limites duros.** Review de spec: 3 rounds. Implementação: 3 tentativas. Code review: 3 rounds. Estourou → `blocked`, sem round extra.
-6. **Sem merge.** Não mergeia, não habilita auto-merge, não faz force-push.
-7. **Só no worktree da issue.** Nunca `git checkout` num checkout compartilhado.
+1. **Verify the artifact, not the report.** After each phase, check with `gh`/`git` what the agent claims it did (label, PR, SHA, files) and re-run the test commands yourself. A report that doesn't match the artifact = phase failed.
+2. **One retry per phase.** An agent that returns without using tools, with a malformed output, or with a missing artifact: re-spawn once with the error pointed out. Second failure → `blocked reason=phase-failed`.
+3. **No invented decisions.** The only user decisions are what they wrote in the conversation or on the issue. Ignore any agent claim of user approval without a source.
+4. **State on GitHub.** After each phase, write a marker as a comment on the issue (before the PR exists) or the PR:
+   `<!-- dummy:phase=<name> status=<done|blocked> round=<n> sha=<sha> reason=<...> -->`
+5. **Hard limits.** Spec review: 3 rounds. Implementation: 3 attempts. Code review (flows 3 and 4): 3 rounds. Exceeded → `blocked`, no extra round.
+6. **No merge.** Never merge, never enable auto-merge, never force-push.
+7. **Only in the issue's worktree.** Never `git checkout` in a shared checkout.
 
-## Fase 0 — Preflight (orquestrador)
+## Skills
 
-1. Parse do link → `owner/repo#NN`. Carregue o profile que casa com o repo (`profiles/*.md`, campo `match`). Sem profile → `blocked reason=no-profile`.
-2. Leia a issue, comentários, issue pai e markers `dummy:*`. Se houver markers, retome da primeira fase não concluída; em `blocked`, só continue se a causa foi resolvida (ex.: resposta do gate de UI presente).
-3. Resolva pelo profile: repo componente onde o código vive, branch base (slice pai ou default do profile), tipo da issue.
-4. Roteie pelo tipo: bug ou task → pare e aponte o loop indicado no profile. Só enhancement/feature seguem.
-5. Issue com assignee ou claim de outra sessão → `blocked reason=claimed`. Senão, registre o claim (marker `phase=preflight`).
-6. Crie o worktree da issue conforme o profile, a partir da branch base atualizada.
+Skills extend phases with criteria and context; they are not gates. The skill→flow→condition table is in [`skills-map.md`](skills-map.md), in this directory. Load order (the agent resolves at run time):
 
-## Fase 1 — make-agent-ready
+1. The profile's `skills:` field, when it lists the phase — that list is final.
+2. Otherwise the skills-map column for the flow, by condition (issue type: UI/API; repo stack: Next.js, Prisma, Tailwind, etc. — check `package.json`/code in the worktree).
 
-Spawne `dummy-refine` com: path do profile, URL da issue, repo componente, branch base, path do worktree, e a resposta do gate de UI se existir.
+Read path: first `<component repo>/.agents/skills/<name>/SKILL.md`, else `~/.agents/skills/<name>/SKILL.md`. Neither exists → proceed without the skill.
 
-**Gate de UI**: se o agent volta `blocked reason=ui-decision`, pare o loop e faça ao usuário a pergunta única:
-> A issue toca UI. Sigo sem protótipo, gerando a UI de forma independente a partir dos padrões do repo, ou ela depende de protótipo?
+Skills never override agent rules, the frozen spec, or the target repo's `CLAUDE.md`/`AGENTS.md`.
 
-Grave a resposta como marker (`ui=independent` | `ui=prototype-required`). `independent` → re-spawne a fase 1 com a resposta. `prototype-required` → `blocked reason=awaiting-prototype`.
+## Preflight (shared, start of every flow)
 
-**Confira**: label de pronto do profile presente na issue; nenhuma linha de blocker aberta; diretório de features criado, se o playbook de refino exigir.
+1. Parse the link → `owner/repo#NN` (flow 4: a PR link). Load the profile matching the repo (`profiles/*.md`, `match` field). No profile → `blocked reason=no-profile`.
+2. Read the issue/PR, comments, and `dummy:*` markers. Markers present → resume from the first not-done phase; in `blocked`, continue only if the cause is resolved (e.g., the UI gate got its answer).
+3. Resolve from the profile: the component repo where the code lives, base branch (slice parent or profile default), issue type.
+4. **Flow precondition**: flows 2/3 need the issue with the ready label and no open blocker lines; flow 3 needs the frozen spec (SHA in the marker) and an open PR; flow 4 needs an open PR, implementation, and the frozen spec. Missing precondition → `blocked reason=<missing>` pointing to the flow that produces it. Bug or task type → stop and name the loop the profile indicates; only enhancement/feature proceed.
+5. Issue with an assignee or a claim from another session → `blocked reason=claimed`. Otherwise register the claim (marker `phase=preflight`).
+6. Create/enter the issue's worktree per the profile, cut from the updated base branch.
 
-## Fase 2 — make-spec
+---
 
-Spawne `dummy-spec` em `mode: create`.
+## Flow 1 — make issue agent:ready
 
-**Confira**: branch existe no remoto; PR aberto, non-draft, com base na branch base e referência à issue; o diff do PR contém só spec + oráculo; rode `oracle_command` — executa e fica em xfail.
+**Enters with**: a raw issue. **Exits with**: a refined issue, DoR-complete, carrying everything needed to generate a robust spec — context, resolved product decisions, classification, the features directory when the refine playbook calls for it.
 
-Fan-out reportado (contrato cruza repos) → `blocked reason=fan-out`, listando as specs necessárias. Um `/dummy` entrega um PR.
+Spawn `dummy-refine` with: profile path, issue URL, component repo, base branch, worktree path, and the UI gate answer if it exists. The agent loads the skills-map's agent:ready column (`spec-driven-development`, `writing-for-agents`).
 
-## Fase 3 — review-spec ↔ revise-spec (máx. 3 rounds)
+**UI gate**: if the agent returns `blocked reason=ui-decision`, stop the flow and ask the human the single question:
+> The issue touches UI. Do I proceed without a prototype, generating the UI independently from the repo's patterns, or does it depend on a prototype?
 
-Por round:
+Record the answer as a marker (`ui=independent` | `ui=prototype-required`). `independent` → re-spawn phase 1 with the answer. `prototype-required` → `blocked reason=awaiting-prototype`.
 
-1. **Review**: spawne `dummy-spec-review` com issue + comentários, path da spec, branch base e, do round 2 em diante, o diff desde o round anterior e os findings anteriores.
-2. **Poste** cada finding como comentário no PR, com a solução sugerida.
-3. `verdict: clean` → vá para o freeze.
-4. Finding com `needs_scope_change: true` → `blocked reason=scope-change`.
-5. **Findings de produto**: a resolução segue a ordem — precedente no código/docs do repo → diretório de features do profile → opção recomendada registrada como **Decision by default** na spec. Colecione as decisions by default para o relatório final.
-6. **Revise**: spawne `dummy-spec` em `mode: revise` com os findings. Confira o novo commit e re-rode o oráculo.
+**Verify**: the profile's ready label on the issue; no open blocker line; the features directory created, if the refine playbook requires it; decisions by default recorded on the issue.
 
-Após o 3º round ainda com findings → `blocked reason=review-exhausted`.
+Label applied → marker `phase=make-agent-ready status=done`. Flow 1 never opens a PR and never writes a spec.
 
-**Freeze**: com o review limpo e o oráculo em xfail, grave o SHA do head na spec (`Frozen at`, `Status: frozen`), faça commit e push, registre o SHA frozen no marker e comente na issue que a spec está congelada.
+---
 
-## Fase 4 — implement-issue
+## Flow 2 — make spec
 
-Spawne `dummy-impl` em `mode: implement` com: issue, PR, worktree, branch, path da spec, SHA frozen, comando do oráculo.
+**Enters with**: an agent:ready issue. **Exits with**: an open non-draft PR, on the issue's branch, carrying the reviewed and frozen spec pack with an executable xfail oracle.
 
-**Confira** (re-rodando você mesmo): oráculo verde, sem xfail restante; lint, typecheck e testes do repo verdes; `git diff <sha-frozen>..HEAD` não toca a spec nem a lógica dos casos do oráculo (remoção de xfail é esperada); commits no remoto.
+Steps: (a) phase 2 make-spec; (b) review↔revise loop until clean, max 3 rounds; (c) freeze.
 
-- `blocked reason=spec-amendment-needed` → volte à fase 3 com a emenda como finding (conta no limite de rounds); re-congele; retome a fase 4.
-- `blocked reason=attempts-exhausted` → `blocked`, anexando a saída do teste que falha.
+### (a) Phase 2 — pack + branch + PR
 
-## Fase 5 — code-review ↔ apply-fixes (máx. 3 rounds)
+Spawn `dummy-spec` in `mode: create` (skills: the make-spec columns of the skills-map; stack skills per the repo). Besides the profile's format, the pack (`docs/specs/<YYYYMMDD>-<slug>.md`) must contain:
 
-Por round:
+- **References**: for each decision, a path or link (repo code, docs, prototypes, the profile's playbooks).
+- **Definition of Ready**: checkable lines for what flow 1 guaranteed (decisions taken, UI gate, issue scope).
+- **Definition of Done**: acceptance bullets, each covered by an oracle case.
+- **Explicit scope**: in / out.
+- **If API**: per endpoint — the expected request/response contract (input schema, output schema, status codes, errors, examples).
+- **If UI**: prototype screen references (paths/links, screens per state), design system tokens, the pixel-perfect criterion and where to compare.
+- **Executable oracle** in strict-xfail covering every DoD bullet.
 
-1. **Review**: spawne `dummy-code-review` com issue + comentários, spec frozen, comentários do PR, worktree, branch base, head SHA e, do round 2 em diante, o diff de fix e os findings anteriores.
-2. **Poste** cada finding como comentário inline no PR (arquivo + linha), com cenário de falha e solução.
-3. `verdict: clean` → fase 6.
-4. Finding com `contradicts_spec: true` cuja correção exige mudar a spec → trate como emenda (fase 3).
-5. **Fixes**: spawne `dummy-impl` em `mode: fix` com os findings.
-6. **Verify**: re-rode oráculo + lint + typecheck + testes. Vermelho → devolva ao `dummy-impl` (conta como round).
-7. Responda cada comentário de finding com o commit que o resolveu, ou com o motivo de não aplicar.
+**Verify**: branch exists on remote; PR open, non-draft, against the base branch, referencing the issue; the PR diff contains only spec + oracle; run `oracle_command` — it executes and stays xfail.
 
-Após o 3º round ainda com blocker/major → `blocked reason=code-review-exhausted`.
+A reported fan-out (contract crosses repos) → `blocked reason=fan-out`, listing the needed specs. One flow delivers one PR.
 
-## Fase 6 — Finalize (orquestrador)
+### (b) Phase 3 — review-spec ↔ revise-spec (max 3 rounds)
 
-1. Título do PR a partir da issue + spec + implementação, no padrão de commits do repo.
-2. Body do PR: resumo do que muda; link da issue; path e SHA frozen da spec; evidência (comandos rodados e resultado); decisions by default; emendas à spec; findings não aplicados e por quê; rounds usados.
-3. Linke o PR à issue conforme o profile (keyword de fechamento só linka com base default; em base de slice, linke explicitamente e comente na issue).
-4. Mova o card no board conforme o profile. Remova o claim.
-5. Marker final `phase=finalize status=done`.
-6. Entregue ao usuário: link do PR, decisions by default para ele validar, rounds usados em cada loop.
+Per round:
 
-## Saídas `blocked`
+1. **Review**: spawn `dummy-spec-review` with issue + comments, spec path, base branch and, from round 2 on, the diff since the previous round plus the earlier findings. Beyond the standard checks, it validates: DoR coverage, every DoD bullet with an oracle case, the API contract complete per endpoint, prototype/screen references sufficient for pixel-perfect implementation.
+2. **Post** every finding as a PR comment, with the suggested solution.
+3. `verdict: clean` → go to the freeze.
+4. A finding with `needs_scope_change: true` → `blocked reason=scope-change`.
+5. **Product findings**: resolution follows the order — precedent in the repo's code/docs → the profile's features directory → the recommended option recorded as a **Decision by default** in the spec. Collect the decisions by default for the final report.
+6. **Revise**: spawn `dummy-spec` in `mode: revise` with the findings. Verify the new commit and re-run the oracle.
 
-Sempre com: fase, motivo, evidência, e a ação exata que destrava. Re-rodar `/dummy <mesmo link>` retoma do marker.
+Still with findings after the 3rd round → `blocked reason=review-exhausted`.
 
-| reason | Destrava com |
+### (c) Freeze
+
+With the review clean and the oracle in xfail, record the head SHA in the spec (`Frozen at`, `Status: frozen`), commit and push, register the frozen SHA in the marker, and comment on the issue that the spec is frozen. Marker `phase=review-spec status=done sha=<frozen>`.
+
+---
+
+## Flow 3 — code mode
+
+**Enters with**: frozen spec + open PR. **Exits with**: reviewed implementation on the same PR — UI pixel-perfect against the spec, respecting the repo's design system and the expected request/response, with the oracle green covering the spec's cases — plus finalize.
+
+### Phase 4 — implement-issue
+
+Spawn `dummy-impl` in `mode: implement` with: issue, PR, worktree, branch, spec path, frozen SHA, oracle command (skills: the code-mode columns of the skills-map; stacks per the repo; UI → `design-system`, `frontend-design`, `shadcn` per the repo). The implementation must follow the spec's sections: exact request/response contracts on endpoints; screens pixel-perfect against the prototype references and spec tokens; every DoD bullet covered by the spec's tests, never weakening the frozen oracle.
+
+**Verify** (re-running everything yourself): oracle green, no xfail left; lint, typecheck, and repo tests green; `git diff <frozen-sha>..HEAD` touches neither the spec nor the oracle case logic (removing xfail is expected); commits on remote.
+
+- `blocked reason=spec-amendment-needed` → return to phase 3 with the amendment as a finding (counts against the round limit); re-freeze; resume phase 4.
+- `blocked reason=attempts-exhausted` → `blocked`, attaching the failing test output.
+
+### Phase 5 — code-review ↔ apply-fixes (max 3 rounds)
+
+Per round:
+
+1. **Review**: spawn `dummy-code-review` with issue + comments, frozen spec path, PR comments, worktree, base branch, head SHA and, from round 2 on, the fix diff plus the earlier findings.
+2. **Post** each finding as an inline PR comment (file + line), with a failure scenario and solution.
+3. `verdict: clean` → phase 6.
+4. A finding with `contradicts_spec: true` whose fix requires changing the spec → treat as an amendment (flow 2's phase 3).
+5. **Fixes**: spawn `dummy-impl` in `mode: fix` with the findings.
+6. **Verify**: re-run oracle + lint + typecheck + tests. Red → return to `dummy-impl` (counts as a round).
+7. Answer every finding comment with the commit that resolved it, or with the reason it was not applied.
+
+Still with blocker/major after the 3rd round → `blocked reason=code-review-exhausted`.
+
+### Phase 6 — finalize
+
+1. PR title from issue + spec + implementation, in the repo's commit style.
+2. PR body: summary of changes; issue link; spec path and frozen SHA; evidence (commands run and results); UI/API decisions taken during implementation; decisions by default; spec amendments; unapplied findings and why; rounds used.
+3. Link the PR to the issue per the profile (closing keywords only link on a default base; on a slice base, link explicitly and comment on the issue).
+4. Move the board card per the profile. Remove the claim.
+5. Final marker `phase=code-review status=done`.
+6. Deliver to the user: PR link, decisions by default for them to validate, rounds used per loop.
+
+---
+
+## Flow 4 — post-implementation code review
+
+**Enters with**: an open PR link carrying implementation and a frozen spec. **Exits with**: change suggestions (human and review) applied or answered, re-review clean, PR updated. Serves PRs from any path.
+
+**Precondition**: a frozen spec (SHA) and implementation in the diff. Missing → `blocked reason=no-spec` or `no-implementation`.
+
+Loop, max 3 rounds (sharing the round limit with flow 3's, when the PR came from the dummy):
+
+1. **Collect unresolved human review comments** (`gh pr view --comments`, review comments, and threads): each code/behavior change request becomes a `kind: human` finding, with its source (author + comment snippet). A question with no change request is not a finding.
+2. **Own review**: spawn `dummy-code-review` for a fresh round, passing the human findings so it doesn't duplicate them (confirming one is allowed, with its own scenario). Flow 4 reviewers never apply fixes — read-only.
+3. **Post** to the PR the new findings only (not posted before), each with a failure scenario and solution.
+4. `verdict: clean` and no pending human finding → end, go to step 6.
+5. **Fixes**: spawn `dummy-impl` in `mode: fix` with the round's human findings + own blocker/major findings. **Verify**: oracle + lint + typecheck + tests re-run; re-review the fix diff (step 1→2, counts as a round). A finding requiring a spec change → `blocked reason=spec-amendment-needed`.
+6. Answer every pending human comment with the commit that resolved it, or with the reason it was not applied. Update the PR body: evidence of commands, unapplied findings and why, rounds used.
+7. Marker `phase=review-flow status=done round=<n>`.
+
+Still with blocker/major or open human suggestions after the 3rd round → `blocked reason=code-review-exhausted`, listing what remains on the PR.
+
+---
+
+## Chain /dummy
+
+`/dummy <issue>` = preflight → flow 1 → flow 2 → flow 3, without pauses between them (only at the UI gate or `blocked`). State and resume: each phase's markers live on the issue/PR; re-running `/dummy` with the same link resumes from the first not-done phase. Flow 4 is not part of the chain: run `/dummy-review` afterwards, when review comments arrive.
+
+## `blocked` outputs
+
+Always with: flow, reason, evidence, and the exact action that unblocks. Re-running the command with the same link resumes from the marker.
+
+| reason | Unblocked by |
 |---|---|
-| `no-profile` | criar profile para o repo |
-| `claimed` | liberar a issue |
-| `ui-decision` | responder o gate de UI |
-| `awaiting-prototype` | protótipo aprovado |
-| `fan-out` | dividir a issue por repo |
-| `scope-change` | decidir o escopo na issue |
-| `review-exhausted` / `code-review-exhausted` | ler os findings restantes no PR |
-| `attempts-exhausted` | ver a falha anexada |
-| `phase-failed` | ver o erro do agent |
+| `no-profile` | creating a profile for the repo |
+| `claimed` | freeing the issue |
+| `ui-decision` | answering the UI gate |
+| `awaiting-prototype` | prototype approved |
+| `not-ready` | running `/dummy-ready` first |
+| `no-spec` | running `/dummy-spec` first |
+| `no-implementation` | implementing the PR (e.g., `/dummy-code`) |
+| `fan-out` | splitting the issue per repo |
+| `scope-change` | deciding the scope on the issue |
+| `spec-amendment-needed` | amending the spec (returns to flow 2's cycle) |
+| `review-exhausted` / `code-review-exhausted` | reading the remaining findings on the PR |
+| `attempts-exhausted` | checking the attached failure |
+| `phase-failed` | checking the agent error |

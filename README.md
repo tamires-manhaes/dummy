@@ -1,137 +1,176 @@
 # dummy
 
-Um comando que leva uma issue do GitHub, crua, até um PR com spec, testes e implementação revisados — em qualquer CLI de coding agent.
+A raw GitHub issue to a PR with spec, tests, and reviewed implementation — on any coding agent CLI. 4 flows: each runs standalone and resumes from its marker.
 
 ```
-/dummy https://github.com/<owner>/<repo>/issues/<n>
+/dummy-ready <issue>    # make issue agent:ready — raw issue → DoR-complete
+/dummy-spec <issue>     # make spec — branch + reviewed and frozen spec pack, non-draft PR
+/dummy-code <issue>     # code mode — implementation + code review on the open PR
+/dummy-review <PR>      # post-implementation code review — PR comment suggestions + fixes
+/dummy <issue>          # chains flows 1→3, single command
 ```
 
-Devolve o link do PR, linkado à issue e pronto para review humano — ou `blocked`, com o motivo e o que destrava. Nunca mergeia.
+Returns the PR link, linked to the issue and ready for human review — or `blocked`, with the reason and what unblocks it. Never merges.
 
-## O que ele faz
+## What it's for
 
-| # | Fase | Quem | Resultado |
+Coding agents are good at writing code and bad at the surrounding discipline: they take a vague issue, start editing immediately, write tests that pass whatever was implemented, and review their own work with the same context that produced it. The result looks done and isn't — unverifiable claims, scope drift, "the agent said tests pass".
+
+dummy turns a single issue into a **verified pipeline of independent agents** with these invariants:
+
+- **Nothing is implemented before the spec is frozen.** The spec pack (context, references, explicit scope, DoR, DoD, API contracts, prototype references) is written, reviewed by a separate model, revised until clean, and only then frozen by SHA. Implementation happens against that SHA.
+- **Every acceptance criterion has an executable oracle.** Tests are authored in the spec phase, must *fail* at baseline (strict xfail), and turn green only when the implementation makes them pass. "Done" is defined by a test that existed before the code and is run by you.
+- **Whoever reviews never wrote.** Spec review, code review, and post-implementation review run in independent, read-only agents on your strongest model. Findings are posted to the PR; a different agent applies the fixes.
+- **The orchestrator verifies artifacts, not claims.** After every phase it re-checks branch/PR/SHA/labels via `gh`/`git` and re-runs the tests itself. A report that doesn't match the artifact fails the phase.
+- **You are never asked to trust, only to decide.** Open product decisions become explicit *Decisions by default* recorded in the spec. The only human gates are the UI prototype decision and the final review.
+- **It never merges.** No auto-merge, no force-push. The PR is left open, linked to the issue, ready for your review.
+
+Use it when an issue should become a completed, review-ready PR without hand-holding — and skip it for one-line bug fixes or work you want to drive manually.
+
+## With vs. without dummy
+
+Same issue, same coding agent, two different runs:
+
+| | Coding agent **without** dummy | Coding agent **with** dummy |
+|---|---|---|
+| **Input** | A raw issue (a sentence, a link, a partial idea) | Same raw issue |
+| **Start** | The agent starts editing immediately, inventing its own interpretation of scope | Flow 1 refines the issue first: context, existing patterns, resolved product decisions, UI gate — nothing is written until the issue is DoR-complete |
+| **Contract** | "Understood what you meant" — implicit, unverifiable | A frozen spec pack: references, in/out scope, DoR, DoD, per-endpoint request/response (API), prototype references + tokens (UI) |
+| **Tests** | The agent writes tests *after* the code, tuned to the implementation | An executable oracle is authored *in the spec phase*, must fail at baseline (strict xfail), and turns green as the implementation lands |
+| **Review** | The agent reviews its own change in the same context that wrote it ("looks good") | Independent read-only reviewers on the strongest model, up to 3 adversarial rounds each for spec and code, findings tracked on the PR until clean |
+| **Product decisions** | Agent picks behavior silently mid-code | Decision-by-default policy: precedent found → cited; none found → chosen and recorded as an explicit Decision by default in the spec, listed at the end |
+| **UI** | Agent invents a page; hope it matches your design | Pixel-perfect against prototype references and design system tokens; if the issue touches UI and no prototype exists, the flow stops and asks you once |
+| **You find problems later** | Re-prompt and hope; the agent re-writes with no memory of what it promised | `/dummy-review`: collects the PR's human comments + a fresh independent review and applies fixes in bounded rounds, answering every comment |
+| **Verification** | Trust the transcript | The orchestrator re-checks every artifact (`gh`/`git`) and re-runs every test itself; the PR body carries the evidence |
+| **State** | A long chat you can't resume across sessions | Markers on the issue/PR; re-running the same command resumes from the interrupted phase |
+| **Failure mode** | Confident wrong output | `blocked` with the reason, the evidence, and the exact action that unblocks it |
+
+The agent model is the same. What changes is the **process around it**: refine first, specify with an oracle, implement against the frozen spec, review independently, verify artifacts — never merge something nobody checked.
+
+## How it works
+
+Four flows, each standalone and resumable by its marker (`<!-- dummy:phase=… -->` on the issue/PR):
+
+| Flow | Command | Enters with | Exits with |
 |---|---|---|---|
-| 0 | preflight | orquestrador | profile, repo, branch base, worktree, claim |
-| 1 | make-agent-ready | `dummy-refine` | issue refinada + label de pronto |
-| 2 | make-spec | `dummy-spec` | branch, spec, oráculo (testes) em xfail, PR aberto |
-| 3 | review-spec ↔ revise | `dummy-spec-review` / `dummy-spec` | spec limpa e congelada (máx. 3 rounds) |
-| 4 | implement-issue | `dummy-impl` | código; oráculo, lint e testes verdes |
-| 5 | code-review ↔ fixes | `dummy-code-review` / `dummy-impl` | review limpo (máx. 3 rounds) |
-| 6 | finalize | orquestrador | título/body do PR, link à issue, card movido |
+| 1. make issue agent:ready | `/dummy-ready` | raw issue | refined issue, DoR-complete, carrying everything for a robust spec |
+| 2. make spec | `/dummy-spec` | agent:ready issue | issue branch, spec pack (references, scope, DoR, DoD, API request/response, prototype references for pixel-perfect UI, test oracle), spec review by a sub-agent until clean and frozen, open PR |
+| 3. code mode | `/dummy-code` | frozen spec + PR | implementation on the PR — pixel-perfect UI on the design system, request/response contracts, spec test coverage — + code review and fixes |
+| 4. code review | `/dummy-review` | implemented PR + frozen spec | change suggestions from PR comments + own review, applied in rounds until clean, fixes committed |
 
-No caminho feliz, o humano só é chamado no **gate de UI**: issue que toca UI para e pergunta se segue sem protótipo ou depende dele. Decisões de produto em aberto são resolvidas por precedente do projeto; sem precedente, viram *Decision by default* registrada na spec e listada no fim.
+`/dummy <issue>` chains flows 1 → 3 in one command. Flow 4 is a post-phase: re-run it whenever new review comments land on the PR.
 
-O loop inteiro está em [`docs/playbook.md`](docs/playbook.md).
+Under the hood:
 
-## Instalação
+- **The orchestrator** (your main session) runs preflight, spawns one agent per phase, verifies artifacts, posts GitHub comments, freezes the spec. Full mechanics: [`docs/playbook.md`](docs/playbook.md) — the single source of truth every command reads.
+- **Five phase agents** (`agents/`, 2 tiers): `dummy-refine`, `dummy-spec`, `dummy-impl` author on the secondary model; `dummy-spec-review` and `dummy-code-review` review read-only on the primary model. Whoever reviews is never the author.
+- **Hard limits**: 3 spec review rounds, 3 implementation attempts, 3 code review rounds per PR — then `blocked`, not infinite loops.
+- **Flow 4 protocol**: unresolved human review comments become findings `kind: human` (with author + snippet); the independent reviewer runs a fresh round; fixes apply via `dummy-impl` in `mode: fix`; every comment gets an answer — the commit that resolved it or the reason it wasn't applied.
+- **Skills** (optional): framework/design/review skills (Next.js, Fastify, Prisma, shadcn, Tailwind, spec-driven development…) calibrate criteria per flow. Skill → flow → condition map: [`docs/skills-map.md`](docs/skills-map.md). Skills never override the frozen spec or the target repo's rules.
+- **Profiles** (per target project): repos covered, base branches, worktree location, the project's own playbooks/spec formats, ready label, PR↔issue linking, board. The playbook and agents name no project.
+
+On the happy path the human is only called at the **UI gate**: an issue touching UI stops and asks once — proceed without a prototype (independently generated) or wait for one. Everything else runs without pause.
+
+## Installation
+
+Requirements: `bash` 3.2+, `git`, an authenticated [`gh`](https://cli.github.com/) with access to your repos, and one or more of the supported CLIs with autonomous shell. Optional: Node/npx to install the global skills.
 
 ```bash
 git clone https://github.com/tamires-manhaes/dummy.git
 cd dummy
-scripts/install.sh            # instala nos CLIs detectados na máquina
+scripts/install.sh            # installs into the CLIs detected on the machine
 ```
 
-Outras formas:
+Other forms:
 
 ```bash
-scripts/install.sh --list                     # o que foi detectado
-scripts/install.sh codex goose                # alvos específicos
-scripts/install.sh all                        # todos
-scripts/install.sh cursor --project ~/code/x  # no projeto, não no usuário
-scripts/install.sh --uninstall                # remove tudo que foi instalado
-scripts/install.sh --uninstall gemini         # remove só um alvo
+scripts/install.sh --list                     # what was detected
+scripts/install.sh codex goose                # specific targets
+scripts/install.sh all                        # all targets
+scripts/install.sh cursor --project ~/code/x  # into the project, not the user
+scripts/install.sh --uninstall                # removes everything the installer created
+scripts/install.sh --uninstall gemini         # removes one target only
 ```
 
-Os arquivos instalados apontam para o caminho deste clone. Moveu o repo → rode o instalador de novo. Arquivo existente que não é do dummy nunca é sobrescrito sem `--force`.
+Installed files point at this clone's path (`DUMMY_HOME`). Moved the repo → run the installer again. An existing file that is not dummy's is never overwritten without `--force`. Edited `agents/` or `commands/` → `scripts/install.sh --reapply` regenerates everything installed.
 
-## Suporte por CLI
+### CLI support
 
-| CLI | Alvo | Como invocar | Modo | O que é instalado |
+| CLI | Target | How to invoke | Mode | What gets installed |
 |---|---|---|---|---|
-| Claude Code | `claude` | `/dummy <link>` | subagents | `~/.claude/commands/dummy.md` e `dummy-models.md` + 5 agents em `~/.claude/agents/` |
-| Codex CLI | `codex` | `$dummy <link>` | subagents | skill em `~/.agents/skills/dummy/` + 5 agents em `~/.codex/agents/` |
-| Cursor | `cursor` | `/dummy <link>` | subagents¹ | skill em `~/.cursor/skills/dummy/` + 5 agents em `~/.cursor/agents/` |
-| Gemini CLI | `gemini` | `/dummy <link>` | subagents | `~/.gemini/commands/dummy.toml` + 5 agents em `~/.gemini/agents/` |
-| OpenCode | `opencode` | `/dummy <link>` | subagents | `~/.config/opencode/commands/dummy.md` + 5 agents em `~/.config/opencode/agents/` |
-| Cline | `cline` | `/dummy <link>` | inline | skill em `~/.cline/skills/dummy/` |
-| Goose | `goose` | `goose run --recipe … --params issue_url=<link>`² | inline | recipe em `~/.config/goose/recipes/dummy.yaml` |
-| Aider | `aider` | `dummy-aider <link>` | **parcial**³ | wrapper em `~/.local/bin/dummy-aider` |
-| qualquer outro | `generic` | colar o prompt | inline | `dist/dummy.prompt.md` |
+| Claude Code | `claude` | `/dummy <link>` | subagents | `~/.claude/commands/`: `dummy`, `dummy-ready`, `dummy-spec`, `dummy-code`, `dummy-review`, `dummy-models` + 5 agents in `~/.claude/agents/` |
+| Codex CLI | `codex` | `$dummy <link>` | subagents | skill in `~/.agents/skills/dummy/` + 5 agents in `~/.codex/agents/` |
+| Cursor | `cursor` | `/dummy <link>` | subagents¹ | skill in `~/.cursor/skills/dummy/` + 5 agents in `~/.cursor/agents/` |
+| Gemini CLI | `gemini` | `/dummy <link>` | subagents | `~/.gemini/commands/dummy.toml` + 5 agents in `~/.gemini/agents/` |
+| OpenCode | `opencode` | `/dummy <link>` | subagents | `~/.config/opencode/commands/dummy.md` + 5 agents in `~/.config/opencode/agents/` |
+| Cline | `cline` | `/dummy <link>` | inline | skill in `~/.cline/skills/dummy/` |
+| Goose | `goose` | `goose run --recipe … --params issue_url=<link>`² | inline | recipe in `~/.config/goose/recipes/dummy.yaml` |
+| Aider | `aider` | `dummy-aider <link>` | **partial**³ | wrapper in `~/.local/bin/dummy-aider` |
+| anything else | `generic` | paste the prompt | inline | `dist/dummy.prompt.md` |
 
-¹ O `cursor-agent` (CLI) só lê subagents do projeto. Para tê-los no CLI: `scripts/install.sh cursor --project <repo>`. No editor, a instalação por usuário basta.
+¹ The `cursor-agent` (CLI) only reads subagents from the project. To have them in the CLI: `scripts/install.sh cursor --project <repo>`. In the editor, the per-user install suffices.
+² To get `/dummy` on Goose, add the snippet the installer prints (`slash_commands`) to `~/.config/goose/config.yaml`. The installer does not edit your config.
+³ Aider does not execute shell commands suggested by the model. The wrapper loads everything read-only; shell steps come out as a command list for you. Not an autonomous loop.
 
-² Para ter `/dummy` no Goose, adicione em `~/.config/goose/config.yaml` o trecho que o instalador imprime (`slash_commands`). O instalador não edita seu config.
+With `--project DIR`, paths become project-relative (`DIR/.claude`, `DIR/.agents` + `DIR/.codex`, `DIR/.cursor`, `DIR/.cline`, `DIR/.gemini`, `DIR/.opencode`). Goose, Aider, and `generic` are always per-user.
 
-³ O Aider não executa comandos de shell sugeridos pelo modelo. O wrapper busca a issue com `gh`, carrega playbook, agents e profiles como contexto somente-leitura, e o Aider faz as edições (spec, oráculo, código). Os passos de `gh`, `git` e execução de testes saem como lista de comandos para você rodar. Não é um loop autônomo.
+**Modes** — *subagents* (Claude Code, Codex, Cursor, Gemini, OpenCode): each phase is a separate agent, which is what gives reviews independence. *Inline* (Cline, Goose, Aider, generic): the orchestrator plays each phase itself following `agents/<phase>.md`; reviews lose independence, so the playbook orders re-reading everything from disk and, when the harness allows, running reviews on a different model/session.
 
-Com `--project DIR`, os caminhos acima passam a ser relativos ao projeto (`DIR/.claude`, `DIR/.agents` + `DIR/.codex`, `DIR/.cursor`, `DIR/.cline`, `DIR/.gemini`, `DIR/.opencode`). Goose, Aider e `generic` são sempre por usuário.
+### Models
 
-### Modos
-
-- **subagents** — cada fase roda num agent separado. É o que dá independência ao review: quem revisa não é quem escreveu.
-- **inline** — o orquestrador executa as fases em sequência, lendo `agents/<fase>.md` como instrução de papel. Funciona, mas o review é feito pelo mesmo modelo e contexto que escreveu; o playbook manda reler tudo do disco antes de revisar e registrar o modo no PR.
-
-## Modelos
-
-O dummy usa dois modelos, e você escolhe quais:
-
-| Tier | Papel | Fases |
+| Tier | Role | Phases |
 |---|---|---|
-| **primário** | o mais poderoso que você tem: revisa | `review-spec`, `code-review` |
-| **secundário** | escreve | `make-agent-ready`, `make-spec`, `implement-issue`, fixes |
+| **primary** | the strongest you have: reviews | `review-spec`, `code-review` |
+| **secondary** | authors | `make-agent-ready`, `make-spec`, `implement-issue`, fixes |
 
 ```bash
-scripts/dummy-models show                                   # o que cada CLI usa hoje
-scripts/dummy-models set --target codex <primário> <secundário>
+scripts/dummy-models show                                   # what each CLI uses today
 scripts/dummy-models set --target claude claude-fable-5-2 claude-opus-4-8
-scripts/dummy-models set                                    # pergunta interativamente
-scripts/dummy-models set --target cursor inherit inherit    # herdar o modelo da sessão
+scripts/dummy-models set                                    # asks interactively
 scripts/dummy-models reset --target codex
 ```
 
-No Claude Code o mesmo comando existe como `/dummy-models [<primário> <secundário>]`.
+On Claude Code: `/dummy-models [<primary> <secondary>]`. Repo defaults ([`config/models.defaults.conf`](config/models.defaults.conf)): Fable 5.2 primary, Opus 4.8 secondary; other CLIs inherit the session model until set. Your choices live in `~/.config/dummy/models.conf`, outside the repo. After `set`/`reset`, installed CLIs regenerate automatically — open a new session to load. Which tier each agent runs lives in the `tier:` field of `agents/*`.
 
-Depois de `set` ou `reset`, os CLIs já instalados são regerados sozinhos; abra uma sessão nova para carregar.
+### Skills (optional, recommended)
 
-- **IDs são do CLI, não do dummy.** Cada CLI tem seus nomes de modelo (no OpenCode, `provedor/modelo`). O script grava o que você digitar, sem validar. Por isso prefira `--target`.
-- **Sem `--target`** o valor vai para `default`: vale só para CLIs que não têm valor próprio, nem seu nem do repo. Não muda o Claude Code, que já vem com padrão.
-- **Padrões do repo** ([`config/models.defaults.conf`](config/models.defaults.conf)): Claude Code com Fable 5.2 primário e Opus 4.8 secundário. Os demais herdam o modelo da sessão até você definir.
-- **Suas escolhas** ficam em `~/.config/dummy/models.conf`, fora do repo.
-- **Onde vale de verdade**: em CLIs com subagents (Claude Code, Codex, Cursor, Gemini, OpenCode) o modelo vai na definição de cada agent. Em modo inline (Cline, Goose, Aider, genérico) a sessão tem um modelo só; os dois nomes entram no prompt como orientação para trocar de modelo nos reviews, se o CLI permitir.
-- Quem é primário ou secundário está no campo `tier:` do frontmatter de cada arquivo em `agents/`.
+```bash
+# full list at the end of docs/skills-map.md
+npx skills add mattpocock/skills --skill code-review -g -y
+```
 
-## Requisitos
+Installed globally into `~/.agents/skills/` (or per-project into `<repo>/.agents/skills/`). Load order per phase: profile `skills:` → target repo → global. Missing skill → the flow proceeds without it. Skills never override the frozen spec or the target repo's `CLAUDE.md`/`AGENTS.md`.
 
-- `git` e [`gh`](https://cli.github.com/) autenticado, com acesso aos repos alvo.
-- Um CLI que execute shell de forma autônoma (todos acima, exceto Aider).
-- Um **profile** em `profiles/` que case com o repo da issue.
+## Configuration
 
-## Profiles
+### Profiles
 
-Tudo que é específico do projeto alvo fica num profile: quais repos, regra de branch base, onde criar worktree, playbooks e formatos de spec do projeto, label de pronto, como linkar o PR e mover o card. Playbook e agents não citam projeto nenhum.
+Everything specific to the target project lives in a profile: which repos, base-branch rule, where to create the worktree, the project's playbooks and spec formats, the ready label, how to link the PR and move the board card. Copy [`profiles/example.md`](profiles/example.md) to `profiles/<your-project>.md` and adjust. Real profiles stay out of git (`.gitignore`) because they usually carry private repo names. An issue from a repo with no profile → `blocked reason=no-profile`.
 
-Copie [`profiles/example.md`](profiles/example.md) para `profiles/<seu-projeto>.md` e ajuste. Profiles reais ficam fora do git (`.gitignore`), porque costumam carregar nomes de repos privados e convenções internas. Issue de repo sem profile → `blocked reason=no-profile`.
+### Resume and blockers
 
-## Estrutura
+State lives in `<!-- dummy:phase=… -->` markers on the issue and PR. Re-running the command with the same link resumes from the flow's first incomplete phase. Each `blocked` output names the reason, attaches evidence, and states the exact action that unblocks (full table at the end of the playbook): missing profile, claimed issue, UI gate answer, prototype approval, `not-ready`, `no-spec`, `no-implementation`, fan-out, scope change, spec amendment, exhausted review rounds, failing phase.
+
+## Contributing
 
 ```
-agents/      instruções de cada fase; `tier:` no frontmatter diz qual modelo usa
-commands/    dummy.md e dummy-models.md (Claude Code), dummy.portable.md (demais CLIs)
-config/      models.defaults.conf — modelos padrão por CLI
-docs/        playbook.md — fonte de verdade do loop
-profiles/    configuração por projeto alvo
+agents/      per-phase instructions; `tier:` in the frontmatter says which model
+commands/    dummy.md (chain), ready/spec/code/review.md (flows), dummy-models.md, dummy.portable.md
+config/      models.defaults.conf — default models per CLI
+docs/        playbook.md (source of truth) and skills-map.md
+profiles/    per-target-project configuration
 scripts/     install.sh, dummy-models
 ```
 
-O instalador gera os formatos de cada CLI a partir de `agents/` e `commands/`. Editou algo ali → `scripts/install.sh --reapply` regera tudo que está instalado.
+- **The playbook is the contract.** Commands are thin shims; the entire loop mechanics live in `docs/playbook.md`. Behavior changes go there first; keep the shims' "Non-negotiables" consistent with it.
+- **Editing anything in `agents/` or `commands/`** must be followed by `scripts/install.sh --reapply` — installed formats are generated from those sources. Keep the installer's per-target generators in sync if you add one.
+- **Adding a CLI target**: extend `scripts/install.sh` (`detected()`, an `install_<target>` function, `ALL_TARGETS`, and the uninstall patterns), then document the row in this README's CLI table. The installer targets bash 3.2 (macOS) — no bash 4 features.
+- **Adding a skill to the map**: install it (`npx skills add <owner/repo> --skill <name> -g -y`), add a row to `docs/skills-map.md` (with source + flow columns + condition), and include it in that file's install block. Skills are criteria, never gates — don't wire them as preconditions.
+- **Structure changes** on agents keep the structured output blocks stable; other tooling parses them.
+- **PRs**: keep changes per-file coherent, update both the playbook and affected shims in the same change, and run `bash -n scripts/install.sh scripts/dummy-models`. There is no test suite yet — see Status.
 
-## Retomada e bloqueios
+## Status
 
-O estado fica em markers `<!-- dummy:phase=… -->` na issue e no PR. Rodar `/dummy` de novo com o mesmo link retoma da primeira fase não concluída. Os motivos de `blocked` e o que destrava cada um estão no fim do playbook.
-
-## Estado
-
-- Testado: o instalador (instalação, desinstalação, `--project`, guarda de sobrescrita), `dummy-models` (set, reset, inherit, regeração) e a validade sintática dos arquivos gerados (TOML, YAML, frontmatter).
-- **Ainda não testado**: uma execução completa do loop em nenhum CLI.
-- Convenções de cada CLI conferidas na documentação oficial em 2026-11-24. Pontos que a documentação não cobre e podem variar com a versão: como Codex, Cursor e Cline repassam o texto digitado depois do nome da skill (o prompt trata como "o link que veio junto com o comando" e pergunta se não achar); o formato de agents do Cline (por isso inline); o schema de agents do OpenCode em versões anteriores à config V2.
+- Tested: the installer (install, uninstall, `--project`, overwrite guard), `dummy-models` (set, reset, inherit, regeneration), and the syntactic validity of generated files (TOML, YAML, frontmatter).
+- **Not yet tested**: a full flow run on any CLI.
+- Each CLI's conventions checked against official docs on 2026-11-24. Points the docs don't cover and may vary by version: how Codex, Cursor, and Cline pass text typed after the skill name (the prompt treats it as "the link that came with the command" and asks if it can't find one); Cline's agent format (hence inline); OpenCode's agent schema on versions before config V2.

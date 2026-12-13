@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Instalador do dummy para CLIs de coding agent.
-# Compatível com bash 3.2 (macOS). Veja --help.
+# dummy installer for coding-agent CLIs.
+# Compatible with bash 3.2 (macOS). See --help.
 set -euo pipefail
 
 DUMMY_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,25 +20,25 @@ ACTION="install"
 
 usage() {
   cat <<EOF
-Uso: scripts/install.sh [alvos...] [opções]
+Usage: scripts/install.sh [targets...] [options]
 
 Alvos:  $ALL_TARGETS
-        all   todos os alvos
-        (sem alvo: instala nos CLIs detectados nesta máquina)
+        all   every target
+        (no target: installs into the CLIs detected on this machine)
 
-Opções:
-  --project DIR   instala no projeto DIR em vez de no usuário (claude, codex,
+Options:
+  --project DIR   installs into project DIR instead of the user (claude, codex,
                   cursor, cline, gemini, opencode)
-  --force         sobrescreve arquivo existente que não é do dummy
-  --uninstall     remove tudo que este instalador criou (ou só os alvos dados)
-  --list          mostra os CLIs detectados e sai
-  --reapply       regera tudo que já está instalado (usado por scripts/dummy-models)
+  --force         overwrites an existing file that is not dummy's
+  --uninstall     removes everything this installer created (or only the given targets)
+  --list          shows the detected CLIs and exits
+  --reapply       regenerates everything already installed (used by scripts/dummy-models)
   -h, --help
 
-Exemplos:
-  scripts/install.sh                      # auto-detecta
+Examples:
+  scripts/install.sh                      # auto-detect
   scripts/install.sh codex goose
-  scripts/install.sh cursor --project ~/code/meu-repo
+  scripts/install.sh cursor --project ~/code/my-repo
   scripts/install.sh --uninstall
 EOF
 }
@@ -52,11 +52,11 @@ while [ $# -gt 0 ]; do
     --reapply) ACTION="reapply"; shift ;;
     -h|--help) usage; exit 0 ;;
     all) TARGETS="$ALL_TARGETS"; shift ;;
-    -*) echo "opção desconhecida: $1" >&2; usage >&2; exit 2 ;;
+    -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     *)
       case " $ALL_TARGETS " in
         *" $1 "*) TARGETS="$TARGETS $1" ;;
-        *) echo "alvo desconhecido: $1" >&2; usage >&2; exit 2 ;;
+        *) echo "unknown target: $1" >&2; usage >&2; exit 2 ;;
       esac
       shift ;;
   esac
@@ -65,7 +65,7 @@ done
 # ---------- helpers ----------
 
 say()  { printf '%s\n' "$*"; }
-warn() { printf 'aviso: %s\n' "$*" >&2; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
 
 detected() {
   case "$1" in
@@ -85,8 +85,8 @@ in_manifest() { [ -f "$MANIFEST" ] && grep -qxF "$1" "$MANIFEST"; }
 
 record() { in_manifest "$1" || printf '%s\n' "$1" >> "$MANIFEST"; }
 
-# Um caminho é "nosso" se está no manifesto, é symlink para dentro do repo,
-# ou carrega o marcador de arquivo gerenciado.
+# A path is "ours" if it is in the manifest, is a symlink into the repo,
+# or carries the managed-file marker.
 is_ours() {
   local p="$1"
   in_manifest "$p" && return 0
@@ -97,12 +97,12 @@ is_ours() {
   [ -f "$p" ] && grep -q "$MARK" "$p"
 }
 
-# Garante que podemos escrever em $1; cria o diretório pai.
+# Guarantees we can write $1; creates the parent directory.
 claim() {
   local p="$1"
   if [ -e "$p" ] || [ -L "$p" ]; then
     if ! is_ours "$p" && [ "$FORCE" -ne 1 ]; then
-      echo "erro: $p já existe e não é do dummy (use --force para sobrescrever)" >&2
+      echo "error: $p already exists and is not dummy's (use --force to overwrite)" >&2
       exit 1
     fi
     rm -f "$p"
@@ -115,7 +115,7 @@ conf_get() { # arquivo chave
   sed -n "s|^$2=||p" "$1" | tail -1
 }
 
-# Modelo configurado para alvo+tier; vazio = herdar da sessão.
+# Configured model for target+tier; empty = inherit from the session.
 model_for() { # alvo tier
   local v
   v="$(conf_get "$CONF_USER" "$1.$2")"
@@ -133,12 +133,12 @@ agent_model() { model_for "$CUR_TARGET" "$(agent_tier "$1")"; }
 models_note() {
   local p s
   p="$(model_for "$CUR_TARGET" primary)"; s="$(model_for "$CUR_TARGET" secondary)"
-  [ -n "$p" ] || p="o da sessão"
-  [ -n "$s" ] || s="o da sessão"
-  printf 'primário (reviews) = %s; secundário (autoria) = %s' "$p" "$s"
+  [ -n "$p" ] || p="the session's"
+  [ -n "$s" ] || s="the session's"
+  printf 'primary (reviews) = %s; secondary (authoring) = %s' "$p" "$s"
 }
 
-# Prompt portátil com DUMMY_HOME resolvido e {{ISSUE}} trocado por $1.
+# Portable prompt with DUMMY_HOME resolved and {{ISSUE}} replaced by $1.
 render_prompt() {
   sed -e "s|{{DUMMY_HOME}}|$DUMMY_HOME|g" -e "s|{{ISSUE}}|$1|g" \
     -e "s|{{MODELS}}|$(models_note)|g" \
@@ -155,7 +155,7 @@ agent_desc() {
   sed -n 's/^description: *"\{0,1\}\(.*[^"]\)"\{0,1\} *$/\1/p' "$DUMMY_HOME/agents/$1.md" | head -1
 }
 
-# Corpo do agent sem frontmatter.
+# Agent body without frontmatter.
 agent_body() {
   awk 'BEGIN{c=0} /^---[[:space:]]*$/ && c<2 {c++; next} c>=2 {print}' "$DUMMY_HOME/agents/$1.md"
 }
@@ -166,20 +166,20 @@ base_dir() { if [ -n "$PROJECT" ]; then printf '%s' "$PROJECT"; else printf '%s'
 
 need_global() {
   if [ -n "$PROJECT" ]; then
-    warn "$1 só tem instalação por usuário; ignorando --project para ele"
+    warn "$1 only has a per-user install; ignoring --project for it"
   fi
 }
 
-ARGS_FREE="(o link que o usuário passou junto com este comando)"
+ARGS_FREE="(the link the user passed along with this command)"
 
-# SKILL.md no padrão Agent Skills (Codex, Cursor, Cline).
+# SKILL.md in the Agent Skills format (Codex, Cursor, Cline).
 write_skill() {
   local dest="$1" extra="${2:-}"
   claim "$dest"
   {
     printf -- '---\n'
     printf 'name: dummy\n'
-    printf 'description: Leva uma issue do GitHub, crua, até um PR com spec, testes e implementação revisados (refina, spec + oráculo, review de spec, implementa, code review). Use só quando invocado explicitamente com um link de issue.\n'
+    printf 'description: Takes a raw GitHub issue all the way to a PR with spec, tests, and reviewed implementation (refine, spec + oracle, spec review, implement, code review). Use only when explicitly invoked with an issue link.\n'
     [ -n "$extra" ] && printf '%s\n' "$extra"
     printf -- '---\n\n'
     render_prompt "$ARGS_FREE"
@@ -190,6 +190,8 @@ write_skill() {
 }
 
 # ---------- alvos ----------
+
+COMMANDS="dummy dummy-ready dummy-spec dummy-code dummy-review dummy-models"
 
 install_claude() {
   local root; root="$(base_dir)/.claude"
@@ -207,9 +209,9 @@ install_claude() {
       printf '\n<!-- %s -->\n' "$MARK"
     } > "$dest"
     record "$dest"
-    say "  agent    $dest  [${m:-herda}]"
+    say "  agent    $dest  [${m:-inherits}]"
   done
-  for c in dummy dummy-models; do
+  for c in $COMMANDS; do
     cmd="$root/commands/$c.md"
     claim "$cmd"
     {
@@ -217,9 +219,11 @@ install_claude() {
       printf '\n<!-- %s -->\n' "$MARK"
     } > "$cmd"
     record "$cmd"
-    say "  comando  $cmd"
+    say "  command  $cmd"
   done
-  say "  uso:     /dummy <link da issue>   |   /dummy-models [<primário> <secundário>]"
+  say "  usage:   /dummy <issue link>           (full chain)"
+  say "           /dummy-ready | /dummy-spec | /dummy-code <issue>"
+  say "           /dummy-review <PR>  |  /dummy-models [<primary> <secondary>]"
 }
 
 install_codex() {
@@ -242,7 +246,7 @@ install_codex() {
     record "$dest"
     say "  agent    $dest"
   done
-  say "  uso:     \$dummy <link da issue>   (ou /skills → dummy)"
+  say "  usage:   \$dummy <issue link>   (or /skills → dummy)"
 }
 
 install_cursor() {
@@ -266,16 +270,16 @@ install_cursor() {
     record "$dest"
     say "  agent    $dest"
   done
-  say "  uso:     /dummy <link da issue>"
+  say "  usage:   /dummy <issue link>"
   if [ -z "$PROJECT" ]; then
-    say "  nota:    o CLI do Cursor só lê subagents do projeto; use --project DIR para tê-los no cursor-agent"
+    say "  note:    the Cursor CLI only reads subagents from the project; use --project DIR to have them in cursor-agent"
   fi
 }
 
 install_cline() {
   local root; root="$(base_dir)/.cline"
   write_skill "$root/skills/dummy/SKILL.md"
-  say "  uso:     /dummy <link da issue>   (modo inline)"
+  say "  usage:   /dummy <issue link>   (inline mode)"
 }
 
 install_gemini() {
@@ -284,13 +288,13 @@ install_gemini() {
   claim "$cmd"
   {
     printf '# %s\n' "$MARK"
-    printf 'description = "dummy: issue do GitHub -> PR com spec, testes e implementação revisados"\n'
+    printf 'description = "dummy: GitHub issue -> PR with spec, tests, and reviewed implementation"\n'
     printf "prompt = '''\n"
     render_prompt "{{args}}"
     printf "'''\n"
   } > "$cmd"
   record "$cmd"
-  say "  comando  $cmd"
+  say "  command  $cmd"
   for a in $PHASE_AGENTS; do
     dest="$root/agents/$a.md"
     claim "$dest"
@@ -307,7 +311,7 @@ install_gemini() {
     record "$dest"
     say "  agent    $dest"
   done
-  say "  uso:     /dummy <link da issue>   (rode /commands reload numa sessão aberta)"
+  say "  usage:   /dummy <issue link>   (run /commands reload in an open session)"
 }
 
 install_opencode() {
@@ -317,13 +321,13 @@ install_opencode() {
   claim "$cmd"
   {
     printf -- '---\n'
-    printf 'description: "dummy: issue do GitHub -> PR com spec, testes e implementação revisados"\n'
+    printf 'description: "dummy: GitHub issue -> PR with spec, tests, and reviewed implementation"\n'
     printf -- '---\n'
     render_prompt '$ARGUMENTS'
     printf '\n<!-- %s -->\n' "$MARK"
   } > "$cmd"
   record "$cmd"
-  say "  comando  $cmd"
+  say "  command  $cmd"
   for a in $PHASE_AGENTS; do
     dest="$root/agents/$a.md"
     claim "$dest"
@@ -340,7 +344,7 @@ install_opencode() {
     record "$dest"
     say "  agent    $dest"
   done
-  say "  uso:     /dummy <link da issue>"
+  say "  usage:   /dummy <issue link>"
 }
 
 install_goose() {
@@ -351,19 +355,19 @@ install_goose() {
     printf '# %s\n' "$MARK"
     printf 'version: "1.0.0"\n'
     printf 'title: "dummy"\n'
-    printf 'description: "Issue do GitHub -> PR com spec, testes e implementação revisados"\n'
+    printf 'description: "GitHub issue -> PR with spec, tests, and reviewed implementation"\n'
     printf 'parameters:\n'
     printf '  - key: issue_url\n'
     printf '    input_type: string\n'
     printf '    requirement: required\n'
-    printf '    description: "Link da issue do GitHub"\n'
+    printf '    description: "GitHub issue link"\n'
     printf 'prompt: |\n'
     render_prompt "{{ issue_url }}" | sed 's/^/  /'
   } > "$dest"
   record "$dest"
   say "  recipe   $dest"
-  say "  uso:     goose run --recipe $dest --params issue_url=<link da issue>"
-  say "  slash:   para ter /dummy, adicione em ~/.config/goose/config.yaml:"
+  say "  usage:   goose run --recipe $dest --params issue_url=<issue link>"
+  say "  slash:   to get /dummy, add to ~/.config/goose/config.yaml:"
   say "             slash_commands:"
   say "               - command: \"dummy\""
   say "                 recipe_path: \"$dest\""
@@ -379,7 +383,7 @@ install_aider() {
 # Wrapper do dummy para o Aider. Rode de dentro do repo alvo.
 set -euo pipefail
 DUMMY_HOME="$DUMMY_HOME"
-issue="\${1:?uso: dummy-aider <link da issue> [opções do aider]}"
+issue="\${1:?usage: dummy-aider <issue link> [aider options]}"
 shift
 tmp="\$(mktemp -d)"
 trap 'rm -rf "\$tmp"' EXIT
@@ -390,10 +394,10 @@ gh issue view "\$issue" --comments > "\$tmp/issue.md"
     "\$DUMMY_HOME/commands/dummy.portable.md"
   cat <<'NOTE'
 
-Limitação deste harness: o Aider não executa comandos de shell sugeridos pelo modelo.
-- O playbook, os agents de fase, os profiles e a issue (issue.md) já estão no contexto como arquivos somente-leitura; não tente lê-los do disco.
-- Rode em modo inline. Faça você as edições de arquivo (spec, oráculo, código).
-- Onde o playbook pede gh, git ou execução de testes, não finja o resultado: pare a fase e liste, em "Comandos para o humano", os comandos exatos na ordem. O humano roda e devolve a saída.
+Harness limitation: Aider does not execute shell commands suggested by the model.
+- The playbook, the phase agents, the profiles, and the issue (issue.md) are already in context as read-only files; do not try to read them from disk.
+- Run in inline mode. You do the file edits (spec, oracle, code).
+- Where the playbook calls for gh, git, or running tests, do not fake the result: stop the phase and list, under "Commands for the human", the exact commands in order. The human runs them and returns the output.
 NOTE
 } > "\$tmp/prompt.md"
 reads=(--read "\$DUMMY_HOME/docs/playbook.md" --read "\$tmp/issue.md")
@@ -403,8 +407,8 @@ EOF
   chmod +x "$dest"
   record "$dest"
   say "  wrapper  $dest"
-  say "  uso:     dummy-aider <link da issue>   (de dentro do repo alvo; suporte parcial)"
-  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "$HOME/.local/bin não está no PATH" ;; esac
+  say "  usage:   dummy-aider <issue link>   (from inside the target repo; partial support)"
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "$HOME/.local/bin is not on the PATH" ;; esac
 }
 
 install_generic() {
@@ -417,23 +421,23 @@ install_generic() {
   } > "$dest"
   record "$dest"
   say "  prompt   $dest"
-  say "  uso:     cole o conteúdo como primeira mensagem em qualquer agent com shell,"
-  say "           trocando o placeholder pelo link da issue; ou referencie o arquivo"
-  say "           no AGENTS.md do projeto: \"Para /dummy <issue>, siga $dest\""
+  say "  usage:   paste the content as the first message in any agent with a shell,"
+  say "           replacing the placeholder with the issue link; or reference the file"
+  say "           in the project's AGENTS.md: \"For /dummy <issue>, follow $dest\""
 }
 
-# ---------- ações ----------
+# ---------- actions ----------
 
 if [ "$ACTION" = "list" ]; then
   for t in $ALL_TARGETS; do
     [ "$t" = "generic" ] && continue
-    if detected "$t"; then say "$t: detectado"; else say "$t: não encontrado"; fi
+    if detected "$t"; then say "$t: detected"; else say "$t: not found"; fi
   done
   exit 0
 fi
 
 if [ "$ACTION" = "uninstall" ]; then
-  [ -f "$MANIFEST" ] || { say "nada instalado por este instalador"; exit 0; }
+  [ -f "$MANIFEST" ] || { say "nothing installed by this installer"; exit 0; }
   keep="$(mktemp)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
@@ -450,7 +454,7 @@ if [ "$ACTION" = "uninstall" ]; then
     fi
     if [ "$match" -eq 1 ]; then
       if [ -e "$p" ] || [ -L "$p" ]; then
-        if is_ours "$p"; then rm -f "$p"; say "removido $p"; else warn "mantido (alterado por fora): $p"; fi
+        if is_ours "$p"; then rm -f "$p"; say "removed $p"; else warn "kept (changed externally): $p"; fi
       fi
       rmdir "$(dirname "$p")" 2>/dev/null || true
     else
@@ -473,10 +477,10 @@ if [ "$ACTION" = "uninstall" ]; then
 fi
 
 if [ "$ACTION" = "reapply" ]; then
-  [ -f "$STATE" ] || { say "nada instalado para regerar"; exit 0; }
+  [ -f "$STATE" ] || { say "nothing installed to regenerate"; exit 0; }
   while IFS='|' read -r t proj; do
     [ -n "$t" ] || continue
-    if [ -n "$proj" ] && [ ! -d "$proj" ]; then warn "projeto sumiu, pulando: $proj"; continue; fi
+    if [ -n "$proj" ] && [ ! -d "$proj" ]; then warn "project is gone, skipping: $proj"; continue; fi
     CUR_TARGET="$t"; PROJECT="$proj"
     say "[$t]${proj:+ (projeto $proj)}"
     "install_$t"
@@ -489,13 +493,13 @@ if [ -z "$TARGETS" ]; then
     if [ "$t" != "generic" ] && detected "$t"; then TARGETS="$TARGETS $t"; fi
   done
   if [ -z "$TARGETS" ]; then
-    warn "nenhum CLI detectado; gerando só o prompt genérico"
+    warn "no CLI detected; generating only the generic prompt"
     TARGETS="generic"
   fi
 fi
 
-command -v gh >/dev/null 2>&1 || warn "gh não encontrado: o loop depende do GitHub CLI autenticado"
-command -v git >/dev/null 2>&1 || warn "git não encontrado"
+command -v gh >/dev/null 2>&1 || warn "gh not found: the flows depend on the authenticated GitHub CLI"
+command -v git >/dev/null 2>&1 || warn "git not found"
 
 for t in $TARGETS; do
   CUR_TARGET="$t"
@@ -505,5 +509,5 @@ for t in $TARGETS; do
 done
 
 say ""
-say "DUMMY_HOME=$DUMMY_HOME (os arquivos instalados apontam para cá; não mova o repo sem reinstalar)"
-say "Abra uma sessão nova do CLI para carregar o comando."
+say "DUMMY_HOME=$DUMMY_HOME (installed files point here; do not move the repo without reinstalling)"
+say "Open a fresh CLI session to load the command."

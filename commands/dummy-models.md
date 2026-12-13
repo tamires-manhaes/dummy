@@ -1,15 +1,15 @@
 ---
-description: "dummy-models — mostra ou define o modelo primário (mais poderoso, usado nos reviews) e o secundário (autoria) que as fases do /dummy usam neste CLI"
-argument-hint: "[<primário> <secundário>]"
+description: "dummy-models — shows or sets the primary model (strongest, used in reviews) and the secondary (authoring) model used by the dummy flow phases in this CLI"
+argument-hint: "[<primary> <secondary>]"
 ---
 
-Argumentos: $ARGUMENTS
+Arguments: $ARGUMENTS
 
 Script: `{{DUMMY_HOME}}/scripts/dummy-models`
 
-- Sem argumentos → rode `{{DUMMY_HOME}}/scripts/dummy-models show`, mostre o resultado e pergunte ao usuário qual modelo primário e qual secundário ele quer. Não escolha por ele.
-- Dois argumentos → rode `{{DUMMY_HOME}}/scripts/dummy-models set --target claude <primário> <secundário>` e mostre a saída.
-- `reset` → rode `{{DUMMY_HOME}}/scripts/dummy-models reset --target claude`.
-- Se o usuário pedir outro CLI ou "todos", troque `--target claude` por `--target <alvo>` ou `--target default`.
+- No arguments → run `{{DUMMY_HOME}}/scripts/dummy-models show`, display the result, and ask the user which primary and secondary models they want. Do not choose for them.
+- Two arguments → run `{{DUMMY_HOME}}/scripts/dummy-models set --target claude <primary> <secondary>` and show the output.
+- `reset` → run `{{DUMMY_HOME}}/scripts/dummy-models reset --target claude`.
+- If the user asks for another CLI or "all", replace `--target claude` with `--target <target>` or `--target default`.
 
-Passe os IDs exatamente como o usuário escreveu; o script não valida se o modelo existe. Depois de `set` ou `reset`, avise que é preciso abrir uma sessão nova para os agents recarregarem.
+Pass IDs exactly as the user typed them; the script does not validate model existence. After `set` or `reset`, warn that a new session is required for agents to reload.
